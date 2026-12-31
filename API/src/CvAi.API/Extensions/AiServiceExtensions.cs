@@ -32,6 +32,9 @@ public static class AiServiceExtensions
             throw new InvalidOperationException("AiService AllowedExtensions must not be empty.");
         }
 
+        if (aiServiceSettings.MaxRunsPerUserPerDay <= 0)
+            throw new InvalidOperationException("AiService MaxRunsPerUserPerDay must be positive.");
+
         services.AddCvOptimizationServices(aiServiceSettings);
 
         return services;

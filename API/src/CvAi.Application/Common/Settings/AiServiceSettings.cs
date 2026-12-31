@@ -18,4 +18,6 @@ public sealed class AiServiceSettings
         ".tex",
         ".tax"
     ];
+
+    public int MaxRunsPerUserPerDay { get; set; } = 20;
 }

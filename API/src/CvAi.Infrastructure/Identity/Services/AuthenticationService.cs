@@ -360,6 +360,10 @@ public sealed class AuthenticationService : IAuthenticationService
             .Where(x => x.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
 
+        await _context.OptimizationRuns
+            .Where(x => x.UserId == userId)
+            .ExecuteDeleteAsync(cancellationToken);
+
         await _context.PasswordResets
             .Where(x => x.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);

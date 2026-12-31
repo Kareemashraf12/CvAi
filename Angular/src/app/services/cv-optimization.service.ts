@@ -2,7 +2,7 @@ import { Service, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, Observable } from 'rxjs';
 import { IApiResult } from '../interfaces/IAuth';
-import { ICvOptimizationResult } from '../interfaces/ICvOptimization';
+import { IOptimizationRun, IOptimizationRunSummary } from '../interfaces/ICvOptimization';
 import { environment } from '../../environments/environment';
 
 const API_URL = `${environment.apiBaseUrl}/cv-optimizations`;
@@ -11,22 +11,50 @@ const API_URL = `${environment.apiBaseUrl}/cv-optimizations`;
 export class CvOptimizationService {
   private readonly http = inject(HttpClient);
 
-
-  async optimize(file: File, jobDescription: string): Promise<ICvOptimizationResult> {
+  async start(file: File, jobDescription: string): Promise<IOptimizationRun> {
     const formData = new FormData();
     formData.append('cv', file);
     formData.append('jobDescription', jobDescription);
 
-    const res = await this.request<ICvOptimizationResult>(
-      this.http.post<IApiResult<ICvOptimizationResult>>(API_URL, formData),
-      'Failed to optimize your CV.',
+    const res = await this.request<IOptimizationRun>(
+      this.http.post<IApiResult<IOptimizationRun>>(API_URL, formData),
+      'Failed to start optimization.',
     );
 
     if (!res) {
-      throw new Error('Failed to optimize your CV.');
+      throw new Error('Failed to start optimization.');
     }
 
     return res;
+  }
+
+  async getRun(runId: string): Promise<IOptimizationRun> {
+    const res = await this.request<IOptimizationRun>(
+      this.http.get<IApiResult<IOptimizationRun>>(`${API_URL}/${runId}`),
+      'Failed to load optimization.',
+    );
+
+    if (!res) {
+      throw new Error('Failed to load optimization.');
+    }
+
+    return res;
+  }
+
+  async listRuns(): Promise<IOptimizationRunSummary[]> {
+    const res = await this.request<IOptimizationRunSummary[]>(
+      this.http.get<IApiResult<IOptimizationRunSummary[]>>(API_URL),
+      'Failed to load optimization history.',
+    );
+
+    return res ?? [];
+  }
+
+  async deleteRun(runId: string): Promise<void> {
+    await this.request<unknown>(
+      this.http.delete<IApiResult<unknown>>(`${API_URL}/${runId}`),
+      'Failed to delete optimization.',
+    );
   }
 
   // ---------- helpers ----------
@@ -67,7 +95,6 @@ export class CvOptimizationService {
       if (typeof body.message === 'string' && body.message) {
         return body.message;
       }
-      // Backend validation errors serialize as { field: [messages] }.
       if (body.errors && typeof body.errors === 'object' && !Array.isArray(body.errors)) {
         const first = Object.values(body.errors as Record<string, unknown>)[0];
         if (Array.isArray(first) && first[0]) {
@@ -79,7 +106,6 @@ export class CvOptimizationService {
       }
     }
 
-    
     return error.status === 0
       ? 'Network error — the API is unreachable. Is it running?'
       : `Request failed (HTTP ${error.status}).`;

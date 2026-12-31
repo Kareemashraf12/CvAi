@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (.NET)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore API/CvAi.sln
+      - name: Build
+        run: dotnet build API/CvAi.sln --no-restore
+      - name: Test
+        run: dotnet test API/test/CvAi.Tests.csproj --no-build
+
+  angular:
+    name: Angular
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Angular
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: Angular/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+
+  ai:
+    name: AI (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: AI
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install API dependencies
+        run: |
+          python -m pip install --upgrade pip
+          grep -v -iE '^(streamlit|markitdown)' requirements.txt > /tmp/requirements-api.txt
+          echo 'markitdown[docx]==0.1.6' >> /tmp/requirements-api.txt
+          pip install -r /tmp/requirements-api.txt
+      - name: Unit tests
+        run: python -m unittest discover -s tests
+      - name: Build Docker image
+        run: docker build -t cvai-ai:ci .

@@ -1,9 +1,9 @@
 {
-    "AllowedHosts": "*",
-    "ConnectionStrings": {
-        "CvAiConnection": ""
-    },
-      "S3Storage": {
+  "AllowedHosts": "*",
+  "ConnectionStrings": {
+    "CvAiConnection": ""
+  },
+  "S3Storage": {
     "ServiceUrl": "",
     "Region": "",
     "BucketName": "",
@@ -72,11 +72,33 @@
     "TimeoutSeconds": 600,
     "MaxCvFileSizeInBytes": 10485760,
     "MaxJobDescriptionLength": 20000,
+    "MaxRunsPerUserPerDay": 20,
     "AllowedExtensions": [
       ".docx",
       ".tex",
       ".tax"
     ]
+  },
+  "Serilog": {
+    "MinimumLevel": {
+      "Default": "Information",
+      "Override": {
+        "Microsoft": "Warning",
+        "Microsoft.AspNetCore": "Warning",
+        "System": "Warning"
+      }
+    },
+    "WriteTo": [
+      {
+        "Name": "Console"
+      }
+    ],
+    "Enrich": [
+      "FromLogContext"
+    ],
+    "Properties": {
+      "Application": "CvAi.API"
+    }
   },
   "Cors": {
     "AllowedOrigins": [
@@ -85,5 +107,4 @@
       "https://cvaipilot.firebaseapp.com"
     ]
   }
-
 }

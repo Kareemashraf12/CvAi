@@ -17,6 +17,8 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<PendingRegistration> PendingRegistrations
     => Set<PendingRegistration>();
     public DbSet<PasswordReset> PasswordResets => Set<PasswordReset>();
+    public DbSet<OptimizationRun> OptimizationRuns => Set<OptimizationRun>();
+    public DbSet<OptimizationRunJob> OptimizationRunJobs => Set<OptimizationRunJob>();
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -109,6 +111,69 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             entity.HasIndex(x => x.NormalizedEmail);
 
             entity.HasIndex(x => x.ExpiresAtUtc);
+        });
+
+        builder.Entity<OptimizationRun>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.UserId)
+                .HasMaxLength(450)
+                .IsRequired();
+
+            entity.Property(x => x.Status)
+                .HasConversion<string>()
+                .HasMaxLength(32)
+                .IsRequired();
+
+            entity.Property(x => x.SourceFileName)
+                .HasMaxLength(260)
+                .IsRequired();
+
+            entity.Property(x => x.SourceFormat)
+                .HasMaxLength(32)
+                .IsRequired();
+
+            entity.Property(x => x.OptimizedKey)
+                .HasMaxLength(512);
+
+            entity.Property(x => x.OutputFormat)
+                .HasMaxLength(32);
+
+            entity.Property(x => x.OptimizationSummary)
+                .HasMaxLength(8000);
+
+            entity.Property(x => x.CritiqueHistory)
+                .HasMaxLength(10000);
+
+            entity.Property(x => x.ErrorMessage)
+                .HasMaxLength(1000);
+
+            entity.HasIndex(x => new { x.UserId, x.CreatedAtUtc });
+            entity.HasIndex(x => x.Status);
+        });
+
+        builder.Entity<OptimizationRunJob>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.JobDescription)
+                .IsRequired();
+
+            entity.Property(x => x.InputKey)
+                .HasMaxLength(512)
+                .IsRequired();
+
+            entity.Property(x => x.OutputKey)
+                .HasMaxLength(512)
+                .IsRequired();
+
+            entity.HasIndex(x => x.RunId).IsUnique();
+
+            entity.HasOne<OptimizationRun>()
+                .WithMany()
+                .HasForeignKey(x => x.RunId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

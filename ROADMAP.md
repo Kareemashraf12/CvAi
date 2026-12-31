@@ -60,14 +60,14 @@ Hardening so the MVP survives real usage. Highest leverage first.
 
 | # | Item | Effort | Why |
 |---|---|---|---|
-| 1.1 | Run `agents_wrapper` in a threadpool in FastAPI (`run_in_threadpool`) | S | Quick win: sync LangGraph call currently blocks the event loop — health/docs stall during every optimization |
-| 1.2 | Async optimization jobs: `POST` returns a job id, client polls (or SSE) for progress/completion | L | Removes 10s–10min hanging requests; survives tab close/refresh; prerequisite for history + email notifications |
-| 1.3 | Persist optimization runs (`OptimizationRun`: user, job description, score, inputs/outputs in S3) + history page with re-download/delete | L | The core product loop users expect: "show me my past CVs". Also the metering foundation for paid plans |
-| 1.4 | Rate limiting + per-user optimization quota on `POST /api/cv-optimizations` | M | Each run costs real LLM tokens — cap abuse now, become plan limits later |
-| 1.5 | Health endpoints (`/health` on API + AI) + structured logging (e.g. Serilog) | S | Deployments and debugging become visible; Docker healthchecks already expect AI `/docs` |
-| 1.6 | Test safety net: API tests (auth flows + optimize proxy against a stub AI), Angular tests for optimize/auth flows | M | Refactors (like the service split we reverted) are currently unverifiable |
-| 1.7 | GitHub Actions CI: build + test all three tiers, build AI image | S | Catches regressions before merge; cheap once 1.6 exists |
-| 1.8 | Root `docker-compose.yml`: API + AI + SQL Server, one-command local stack | M | Kills "works on my machine" setup friction (today: 3 terminals + manual SQL Server) |
+| 1.1 | Run `agents_wrapper` in a threadpool in FastAPI (`run_in_threadpool`) | S | ✅ Done — `run_in_threadpool` in `agent_call`; event loop stays responsive during optimizations |
+| 1.2 | Async optimization jobs: `POST` returns a job id, client polls (or SSE) for progress/completion | L | ✅ Done — `POST` returns 202 with the run; Angular polls every 3s; background worker processes Pending runs; completion email sent |
+| 1.3 | Persist optimization runs (`OptimizationRun`: user, job description, score, inputs/outputs in S3) + history page with re-download/delete | L | ✅ Done — `OptimizationRuns` + `OptimizationRunJobs` tables (migration `AddOptimizationRuns`), S3 staging/results, History section on /optimize with open/delete; account deletion cleans runs |
+| 1.4 | Rate limiting + per-user optimization quota on `POST /api/cv-optimizations` | M | ✅ Done — fixed-window rate limiter partitioned by user (fallback IP) + daily run quota (`AiService:MaxRunsPerUserPerDay`, default 20) checked in `StartAsync` |
+| 1.5 | Health endpoints (`/health` on API + AI) + structured logging (e.g. Serilog) | S | ✅ Done — API `/health` (DbContext check, JSON payload) + AI `/health`; Serilog console structured logging with request logging (config section in `Config.json.example`) |
+| 1.6 | Test safety net: API tests (auth flows + optimize proxy against a stub AI), Angular tests for optimize/auth flows | M | ✅ Done (partial scope) — 6 xUnit service tests (start/quota/process/get-ownership/delete) + 3 Angular service specs; auth-flow API tests still TODO |
+| 1.7 | GitHub Actions CI: build + test all three tiers, build AI image | S | ✅ Done — `.github/workflows/ci.yml` (dotnet build/test, Angular build/test, Python unit tests + Docker build) |
+| 1.8 | Root `docker-compose.yml`: API + AI + SQL Server, one-command local stack | M | ✅ Done — root compose (SQL Server healthy-wait + AI + API multi-stage Dockerfile); Angular stays `npm start` for hot reload. Validated `docker compose config`; full stack boot not run end-to-end |
 
 ## Phase 2 — Product depth **(Next → Later)**
 

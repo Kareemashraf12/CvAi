@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from src.agents.graph import agents_wrapper
@@ -15,6 +16,11 @@ from src.helpers.helpers import (
 from src.models.models import AgentState, SourceFormat
 
 agent_router = APIRouter()
+
+
+@agent_router.get("/health")
+async def health():
+    return {"status": "ok"}
 
 
 @agent_router.post("/agent_call")
@@ -44,7 +50,11 @@ async def agent_call(
     if not resume.strip():
         raise HTTPException(status_code=400, detail="The uploaded CV is empty.")
 
-    result = agents_wrapper(
+    # The LangGraph workflow is synchronous and long-running; run it in the
+    # threadpool so the event loop stays responsive (health/docs/other
+    # requests) while an optimization is in progress.
+    result = await run_in_threadpool(
+        agents_wrapper,
         deps.graph,
         jd,
         resume,

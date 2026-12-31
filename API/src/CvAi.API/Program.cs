@@ -5,6 +5,7 @@ using CvAi.Infrastructure.Identity;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddAppConfiguration();
+builder.AddStructuredLogging();
 
 // --- Authentication & identity ---
 builder.Services.AddJwtAuthentication(builder.Configuration);
@@ -21,6 +22,8 @@ builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
 builder.Services.AddSwaggerDocumentation();
 builder.Services.AddConfiguredCors(builder.Configuration);
+builder.Services.AddApplicationHealthChecks();
+builder.Services.AddCvOptimizationRateLimiting(builder.Configuration);
 
 // --- Infrastructure services ---
 builder.Services.AddS3StorageServices(builder.Configuration);
@@ -45,13 +48,16 @@ using (var scope = app.Services.CreateScope())
 }
 
 // HTTP request pipeline
+app.UseStructuredLogging();
 app.UseSwaggerDocumentation();
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseCvOptimizationRateLimiting();
 
+app.MapHealthEndpoints();
 app.MapControllers();
 
 app.Run();

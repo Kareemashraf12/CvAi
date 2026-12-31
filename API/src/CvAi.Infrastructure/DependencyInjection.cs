@@ -35,6 +35,7 @@ public static class DependencyInjection
             S3ClientFactory.Create(s3Settings));
 
         services.AddScoped<IImageService, ImageService>();
+        services.AddScoped<IDocumentStorageService, DocumentStorageService>();
 
         return services;
     }
@@ -130,6 +131,7 @@ public static class DependencyInjection
         });
 
         services.AddScoped<ICvOptimizationService, CvOptimizationService>();
+        services.AddHostedService<OptimizationProcessingService>();
 
         return services;
     }

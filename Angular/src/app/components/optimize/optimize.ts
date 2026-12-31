@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  OnInit,
   inject,
   signal,
 } from '@angular/core';
@@ -14,13 +15,17 @@ import {
 } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CvOptimizationService } from '../../services/cv-optimization.service';
-import { ICvOptimizationResult } from '../../interfaces/ICvOptimization';
+import {
+  IOptimizationRun,
+  IOptimizationRunSummary,
+} from '../../interfaces/ICvOptimization';
 import { firstErrorMessage } from '../../utils/form-validation';
 
 // Mirrors the .NET AiServiceSettings defaults; the API re-validates.
 const MAX_CV_SIZE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_CV_EXTENSIONS = ['.docx', '.tex', '.tax'];
 const MAX_JOB_DESCRIPTION_LENGTH = 20_000;
+const POLL_INTERVAL_MS = 3000;
 
 @Component({
   selector: 'app-optimize',
@@ -28,7 +33,7 @@ const MAX_JOB_DESCRIPTION_LENGTH = 20_000;
   templateUrl: './optimize.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class Optimize {
+export class Optimize implements OnInit {
   private readonly optimizationService = inject(CvOptimizationService);
   private readonly formBuilder = inject(NonNullableFormBuilder);
   private readonly destroyRef = inject(DestroyRef);
@@ -48,19 +53,33 @@ export class Optimize {
   readonly submitting = signal(false);
   readonly elapsedSeconds = signal(0);
   readonly error = signal<string | null>(null);
-  readonly result = signal<ICvOptimizationResult | null>(null);
+  readonly result = signal<IOptimizationRun | null>(null);
+
+  readonly history = signal<IOptimizationRunSummary[]>([]);
+  readonly loadingHistory = signal(false);
+  readonly historyError = signal<string | null>(null);
+  readonly deletingRunId = signal<string | null>(null);
+  readonly openingRunId = signal<string | null>(null);
 
   readonly dragOver = signal(false);
   readonly jobDescriptionLength = signal(0);
 
   private elapsedTimer: ReturnType<typeof setInterval> | null = null;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
-    this.destroyRef.onDestroy(() => this.stopElapsedTimer());
+    this.destroyRef.onDestroy(() => {
+      this.stopElapsedTimer();
+      this.stopPolling();
+    });
 
     this.form.controls.jobDescription.valueChanges
       .pipe(takeUntilDestroyed())
       .subscribe((value) => this.jobDescriptionLength.set(value?.length ?? 0));
+  }
+
+  ngOnInit(): void {
+    void this.loadHistory();
   }
 
   get jobDescriptionMessage(): string | null {
@@ -101,6 +120,33 @@ export class Optimize {
 
   formatCount(value: number): string {
     return value.toLocaleString('en-US');
+  }
+
+  formatDate(value: string | null): string {
+    if (!value) {
+      return '—';
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
+  }
+
+  formatScore(score: number | null): string {
+    return typeof score === 'number' ? `${Math.round(score * 100)}%` : '—';
+  }
+
+  statusLabel(status: string): string {
+    switch (status) {
+      case 'Pending':
+        return 'Queued';
+      case 'Running':
+        return 'Optimizing';
+      case 'Completed':
+        return 'Completed';
+      case 'Failed':
+        return 'Failed';
+      default:
+        return status;
+    }
   }
 
   onFileSelected(event: Event): void {
@@ -188,42 +234,142 @@ export class Optimize {
     this.startElapsedTimer();
 
     try {
-      const result = await this.optimizationService.optimize(
+      const run = await this.optimizationService.start(
         file,
         this.form.getRawValue().jobDescription.trim(),
       );
-      this.result.set(result);
-      document
-        .getElementById('optimize-result')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+      if (run.status === 'Completed' || run.status === 'Failed') {
+        this.handleTerminalRun(run);
+      } else {
+        this.startPolling(run.id);
+      }
     } catch (e) {
       this.error.set(
         e instanceof Error ? e.message : 'Failed to optimize your CV.',
       );
-    } finally {
       this.stopElapsedTimer();
       this.submitting.set(false);
     }
   }
 
+  private startPolling(runId: string): void {
+    this.stopPolling();
+
+    this.pollTimer = setInterval(() => {
+      void this.pollRun(runId);
+    }, POLL_INTERVAL_MS);
+  }
+
+  private async pollRun(runId: string): Promise<void> {
+    try {
+      const run = await this.optimizationService.getRun(runId);
+
+      if (run.status === 'Completed' || run.status === 'Failed') {
+        this.stopPolling();
+        this.handleTerminalRun(run);
+      }
+    } catch (e) {
+      this.stopPolling();
+      this.stopElapsedTimer();
+      this.submitting.set(false);
+      this.error.set(
+        e instanceof Error ? e.message : 'Failed to check optimization status.',
+      );
+    }
+  }
+
+  private handleTerminalRun(run: IOptimizationRun): void {
+    this.stopElapsedTimer();
+    this.submitting.set(false);
+
+    if (run.status === 'Completed') {
+      this.result.set(run);
+      document
+        .getElementById('optimize-result')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      this.error.set(run.errorMessage || 'Optimization failed. Please try again.');
+    }
+
+    void this.loadHistory();
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async loadHistory(): Promise<void> {
+    this.loadingHistory.set(true);
+    this.historyError.set(null);
+
+    try {
+      this.history.set(await this.optimizationService.listRuns());
+    } catch (e) {
+      this.historyError.set(
+        e instanceof Error ? e.message : 'Failed to load your optimization history.',
+      );
+    } finally {
+      this.loadingHistory.set(false);
+    }
+  }
+
+  async openRun(runId: string): Promise<void> {
+    this.openingRunId.set(runId);
+    this.error.set(null);
+
+    try {
+      const run = await this.optimizationService.getRun(runId);
+
+      if (run.status === 'Completed') {
+        this.result.set(run);
+        document
+          .getElementById('optimize-result')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (run.status === 'Failed') {
+        this.error.set(run.errorMessage || 'Optimization failed. Please try again.');
+      } else {
+        this.error.set('This optimization is still in progress. Please check History shortly.');
+      }
+    } catch (e) {
+      this.error.set(
+        e instanceof Error ? e.message : 'Failed to open optimization.',
+      );
+    } finally {
+      this.openingRunId.set(null);
+    }
+  }
+
+  async deleteRun(runId: string): Promise<void> {
+    this.deletingRunId.set(runId);
+    this.historyError.set(null);
+
+    try {
+      await this.optimizationService.deleteRun(runId);
+      this.history.update((runs) => runs.filter((run) => run.id !== runId));
+
+      if (this.result()?.id === runId) {
+        this.result.set(null);
+      }
+    } catch (e) {
+      this.historyError.set(
+        e instanceof Error ? e.message : 'Failed to delete optimization.',
+      );
+    } finally {
+      this.deletingRunId.set(null);
+    }
+  }
+
   downloadResult(): void {
-    const result = this.result();
-    if (!result?.optimizedCv) {
+    const url = this.result()?.downloadUrl;
+    if (!url) {
       return;
     }
 
-    const extension = result.outputFormat === 'latex' ? 'tex' : 'txt';
-    const blob = new Blob([result.optimizedCv], {
-      type: 'text/plain;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `optimized-cv.${extension}`;
-    link.click();
-
-    URL.revokeObjectURL(url);
+    window.open(url, '_blank', 'noopener');
   }
 
   optimizeAnother(): void {

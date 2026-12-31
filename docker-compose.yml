@@ -1,0 +1,126 @@
+# One-command local stack: Angular is NOT included (run `npm start` in
+# Angular/ for hot reload). Brings up SQL Server + AI + API.
+#
+#   docker compose up --build
+#
+# Then open http://localhost:5028/swagger and http://localhost:4200
+# (after starting Angular). Env vars are read from ./.env (see .env.example).
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: cvai-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${SA_PASSWORD:-CvAi_Sa_Password1}"
+      MSSQL_PID: "Developer"
+    ports:
+
+      - "1434:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  ai:
+    build: ./AI
+    container_name: cvai-ai
+    env_file:
+      - ./AI/.env
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  # Local S3-compatible storage for CV staging/results and avatars.
+  # Console: http://localhost:9001 (minioadmin / ${MINIO_ROOT_PASSWORD})
+  # NOTE: alpine/minio is the image used here (minio/minio pulls are blocked
+  # on some registries); switch to minio/minio once pulls work again.
+  minio:
+    image: alpine/minio:latest-release
+    container_name: cvai-minio
+    # Local dev only: run as root so the named volume doesn't hit UID
+    # ownership mismatches (MinIO's user cannot write a root-owned volume).
+    user: "0:0"
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ACCESS_KEY:-minioadmin}"
+      MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:-minioadmin123}"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      # alpine/minio has no `mc` client; use the server's own endpoints.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/minio/health/ready || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  # Creates the bucket via a SigV4-signed PUT (the alpine/minio image has
+  # no `mc` client). The API also creates the bucket on first upload if it
+  # is missing, so this is belt-and-braces for a clean first run.
+  minio-init:
+    image: python:3.12-alpine
+    container_name: cvai-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:-minioadmin}"
+      MINIO_SECRET_KEY: "${MINIO_SECRET_KEY:-minioadmin123}"
+      S3_BUCKET: "${S3_BUCKET:-cvai}"
+    volumes:
+      - ./scripts/create-bucket.py:/create-bucket.py:ro
+    entrypoint: ["python3", "/create-bucket.py"]
+    restart: "no"
+
+  api:
+    build:
+      context: ./API
+      dockerfile: Dockerfile
+    container_name: cvai-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Development"
+      ASPNETCORE_URLS: "http://+:5028"
+      # Must use the CvAi_ prefix: AddAppConfiguration only reads CvAi_*-prefixed
+      # env vars on top of Env/Config.json (unprefixed ConnectionStrings__* is
+      # ignored by the app, though the EF design-time factory uses that name).
+      CvAi_ConnectionStrings__CvAiConnection: "Server=sqlserver,1433;Database=CvAi;User Id=sa;Password=${SA_PASSWORD:-CvAi_Sa_Password1};TrustServerCertificate=True"
+      CvAi_AiService__BaseUrl: "http://ai:8000"
+      # S3 via MinIO (overrides the empty S3Storage section in Config.json)
+      CvAi_S3Storage__ServiceUrl: "http://minio:9000"
+      CvAi_S3Storage__BucketName: "${S3_BUCKET:-cvai}"
+      CvAi_S3Storage__AccessKey: "${MINIO_ACCESS_KEY:-minioadmin}"
+      CvAi_S3Storage__SecretKey: "${MINIO_SECRET_KEY:-minioadmin123}"
+      CvAi_S3Storage__ForcePathStyle: "true"
+      CvAi_S3Storage__UsePublicUrls: "true"
+      CvAi_S3Storage__PublicBaseUrl: "http://localhost:9000/${S3_BUCKET:-cvai}"
+    volumes:
+      # App secrets (JWT, email, S3, admin seed) live in the untracked local
+      # config file; mounted read-only so nothing is baked into the image.
+      # Connection string / AiService URL above still win via env vars.
+      - ./API/src/CvAi.API/Env/Config.json:/app/Env/Config.json:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      ai:
+        condition: service_started
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "5028:5028"
+    restart: unless-stopped
+
+volumes:
+  sqlserver-data:
+  minio-data:
